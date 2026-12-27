@@ -1,4 +1,3 @@
-```markdown
 # NuTech Digital — Arsitektur Sistem DevSecOps (Kelompok 3)
 
 
