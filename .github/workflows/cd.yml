@@ -8,7 +8,7 @@ env:
   NODE_OPTIONS: "--dns-result-order=ipv4first --no-network-family-autoselection"
 
 jobs:
-  # Stage 1: Deploy Staging via Ansible
+  # Stage 1 & 2: Deploy Staging via Ansible + Health Check (3x retry, 30s interval)
   deploy-staging:
     name: "Stage 1-2: Deploy Staging & Health Check"
     runs-on: self-hosted
@@ -27,3 +27,47 @@ jobs:
           trap "rm -f .vault_pass" EXIT
           ansible-playbook ansible/provision.yml -i ansible/inventory/staging --vault-password-file .vault_pass
           ansible-playbook ansible/deploy.yml -i ansible/inventory/staging --vault-password-file .vault_pass -e "app_version=$SHORT_SHA"
+
+      - name: "Stage 2: Health Check Staging (3x retry, 30s interval)"
+        run: |
+          for attempt in 1 2 3; do
+            echo "Attempt $attempt/3 checking http://localhost:8081/health..."
+            HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8081/health || echo "000")
+            echo "HTTP status: $HTTP_CODE"
+            if [ "$HTTP_CODE" -eq 200 ]; then
+              echo "Staging health check PASSED!"
+              curl -s http://localhost:8081/health
+              echo
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Retrying in 30 seconds..."
+              sleep 30
+            fi
+          done
+          echo "::error::Staging health check FAILED after 3 attempts!"
+          exit 1
+
+      - name: "Notify Slack (Staging Success)"
+        if: success()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            SHORT_SHA="${GITHUB_SHA::7}"
+            curl -s -X POST -H 'Content-type: application/json' \
+              --data "{\"text\":\"*CD STAGING BERHASIL* | Repo: \`${{ github.repository }}\` | Branch: \`${{ github.ref_name }}\` | Version: \`$SHORT_SHA\` | <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Lihat Log>\"}" \
+              "$SLACK_WEBHOOK_URL"
+          fi
+
+      - name: "Notify Slack (Staging Failure)"
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            SHORT_SHA="${GITHUB_SHA::7}"
+            curl -s -X POST -H 'Content-type: application/json' \
+              --data "{\"text\":\"*CD STAGING GAGAL* | Repo: \`${{ github.repository }}\` | Branch: \`${{ github.ref_name }}\` | Version: \`$SHORT_SHA\` | <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Lihat Log>\"}" \
+              "$SLACK_WEBHOOK_URL"
+          fi
