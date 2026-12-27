@@ -71,3 +71,71 @@ jobs:
               --data "{\"text\":\"*CD STAGING GAGAL* | Repo: \`${{ github.repository }}\` | Branch: \`${{ github.ref_name }}\` | Version: \`$SHORT_SHA\` | <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Lihat Log>\"}" \
               "$SLACK_WEBHOOK_URL"
           fi
+
+  # Stage 3: Production Gate (Manual Approval) + Deploy Production + Health Check
+  deploy-production:
+    name: "Stage 3: Deploy Production (Gated)"
+    needs: deploy-staging
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: self-hosted
+    environment: production
+    outputs:
+      prev_version: ${{ steps.save_prev.outputs.prev_version }}
+    steps:
+      - name: "Checkout"
+        uses: actions/checkout@v4
+
+      - name: "Save Previous Production Version"
+        id: save_prev
+        run: |
+          if [ -f "$HOME/.nutech-deploy/production/current_version" ]; then
+            PREV=$(cat "$HOME/.nutech-deploy/production/current_version")
+          else
+            PREV="1.0.0"
+          fi
+          echo "prev_version=$PREV" >> "$GITHUB_OUTPUT"
+          echo "Previous production version: $PREV"
+
+      - name: "Provision & Deploy Production via Ansible"
+        env:
+          VAULT_PASS: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          printf '%s\n' "$VAULT_PASS" > .vault_pass
+          chmod 600 .vault_pass
+          trap "rm -f .vault_pass" EXIT
+          ansible-playbook ansible/provision.yml -i ansible/inventory/production --vault-password-file .vault_pass
+          ansible-playbook ansible/deploy.yml -i ansible/inventory/production --vault-password-file .vault_pass -e "app_version=$SHORT_SHA"
+
+      - name: "Health Check Production (3x retry, 30s interval)"
+        run: |
+          for attempt in 1 2 3; do
+            echo "Attempt $attempt/3 checking http://localhost:8080/health..."
+            HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/health || echo "000")
+            echo "Production HTTP status: $HTTP_CODE"
+            if [ "$HTTP_CODE" -eq 200 ]; then
+              echo "Production health check PASSED!"
+              curl -s http://localhost:8080/health
+              echo
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Retrying in 30 seconds..."
+              sleep 30
+            fi
+          done
+          echo "::error::Production health check FAILED after 3 attempts!"
+          exit 1
+
+      - name: "Notify Slack (Production Success)"
+        if: success()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            SHORT_SHA="${GITHUB_SHA::7}"
+            curl -s -X POST -H 'Content-type: application/json' \
+              --data "{\"text\":\"*PRODUCTION DEPLOY BERHASIL* | Repo: \`${{ github.repository }}\` | Version: \`$SHORT_SHA\` | <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Lihat Log>\"}" \
+              "$SLACK_WEBHOOK_URL"
+          fi
