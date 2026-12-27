@@ -1,0 +1,29 @@
+name: CD Pipeline Staging, Production Gate & Auto-Rollback
+
+on:
+  push:
+    branches: [develop, main]
+
+env:
+  NODE_OPTIONS: "--dns-result-order=ipv4first --no-network-family-autoselection"
+
+jobs:
+  # Stage 1: Deploy Staging via Ansible
+  deploy-staging:
+    name: "Stage 1-2: Deploy Staging & Health Check"
+    runs-on: self-hosted
+    steps:
+      - name: "Checkout"
+        uses: actions/checkout@v4
+
+      - name: "Stage 1: Provision & Deploy Staging via Ansible"
+        env:
+          VAULT_PASS: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          printf '%s\n' "$VAULT_PASS" > .vault_pass
+          chmod 600 .vault_pass
+          trap "rm -f .vault_pass" EXIT
+          ansible-playbook ansible/provision.yml -i ansible/inventory/staging --vault-password-file .vault_pass
+          ansible-playbook ansible/deploy.yml -i ansible/inventory/staging --vault-password-file .vault_pass -e "app_version=$SHORT_SHA"
