@@ -3,6 +3,13 @@ name: CD Pipeline Staging, Production Gate & Auto-Rollback
 on:
   push:
     branches: [develop, main]
+  workflow_dispatch:
+    inputs:
+      simulate_prod_failure:
+        description: "Simulasikan kegagalan health check production untuk menguji Auto-Rollback"
+        type: boolean
+        required: false
+        default: false
 
 env:
   NODE_OPTIONS: "--dns-result-order=ipv4first --no-network-family-autoselection"
@@ -110,6 +117,10 @@ jobs:
 
       - name: "Health Check Production (3x retry, 30s interval)"
         run: |
+          if [ "${{ inputs.simulate_prod_failure }}" = "true" ]; then
+            echo "::error::Simulated production health check failure triggered for Auto-Rollback test!"
+            exit 1
+          fi
           for attempt in 1 2 3; do
             echo "Attempt $attempt/3 checking http://localhost:8080/health..."
             HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/health || echo "000")
