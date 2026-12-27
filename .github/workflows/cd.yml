@@ -139,3 +139,49 @@ jobs:
               --data "{\"text\":\"*PRODUCTION DEPLOY BERHASIL* | Repo: \`${{ github.repository }}\` | Version: \`$SHORT_SHA\` | <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Lihat Log>\"}" \
               "$SLACK_WEBHOOK_URL"
           fi
+
+  # Stage 4: Automatic Rollback jika Deploy / Health Check Production gagal
+  rollback-production:
+    name: "Stage 4: Auto-Rollback Production"
+    needs: deploy-production
+    if: failure() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    runs-on: self-hosted
+    steps:
+      - name: "Checkout"
+        uses: actions/checkout@v4
+
+      - name: "Rollback Production to Previous Version"
+        env:
+          VAULT_PASS: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
+          PREV_VERSION: ${{ needs.deploy-production.outputs.prev_version }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          TARGET_VERSION="${PREV_VERSION:-1.0.0}"
+          echo "Rolling back production to version: $TARGET_VERSION"
+          printf '%s\n' "$VAULT_PASS" > .vault_pass
+          chmod 600 .vault_pass
+          trap "rm -f .vault_pass" EXIT
+          ansible-playbook ansible/deploy.yml -i ansible/inventory/production --vault-password-file .vault_pass -e "app_version=$TARGET_VERSION"
+
+      - name: "Verify Production Health After Rollback"
+        run: |
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/health || echo "000")
+          echo "Post-rollback HTTP status: $HTTP_CODE"
+          curl -s http://localhost:8080/health || true
+          echo
+          if [ "$HTTP_CODE" -ne 200 ]; then
+            echo "::error::Production is still unhealthy after rollback!"
+            exit 1
+          fi
+
+      - name: "Notify Slack (Auto-Rollback Executed)"
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          PREV_VERSION: ${{ needs.deploy-production.outputs.prev_version }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            TARGET_VERSION="${PREV_VERSION:-1.0.0}"
+            curl -s -X POST -H 'Content-type: application/json' \
+              --data "{\"text\":\"*AUTO-ROLLBACK EXECUTED* | Production dikembalikan ke versi \`$TARGET_VERSION\`! | <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Lihat Log>\"}" \
+              "$SLACK_WEBHOOK_URL"
+          fi
