@@ -1,0 +1,30 @@
+name: CI Pipeline - Build, Test, SAST
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  build-test-sast:
+    name: CI (Checkout -> Build -> Test -> SonarQube -> Artifact)
+    runs-on: self-hosted
+
+    steps:
+      # Stage 1: Checkout
+      - name: "Stage 1: Checkout"
+        id: checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Stage 2: Build & Lint (pakai .venv lokal di self-hosted runner)
+      - name: "Stage 2: Build & Lint"
+        id: build
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -r requirements-dev.txt
+          .venv/bin/python -m compileall -q app
+          .venv/bin/ruff check app tests
