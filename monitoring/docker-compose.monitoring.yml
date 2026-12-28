@@ -72,13 +72,13 @@ services:
   cadvisor:
     image: gcr.io/cadvisor/cadvisor:v0.49.1
     restart: unless-stopped
-    ports: ["8082:8080"]
-    volumes:
-      - /:/rootfs:ro
-      - /var/run:/var/run:ro
-      - /sys:/sys:ro
-      - /var/lib/docker/:/var/lib/docker:ro
-    networks: [nutech-net]
+    cgroup: host
+    ports:
+      - "8082:8080"
+    command:
+      - "--disable_metrics=disk"
+    networks:
+      - nutech-net
     healthcheck:
       <<: *health
       test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/healthz || exit 1"]
