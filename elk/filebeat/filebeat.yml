@@ -20,6 +20,9 @@ filebeat.autodiscover:
                 container_id: ${data.docker.container.id}
               fields_under_root: true
 
+processors:
+  - add_docker_metadata: ~
+
 output.logstash:
   hosts: ["logstash:5044"]
 
