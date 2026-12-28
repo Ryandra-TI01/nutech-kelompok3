@@ -8,13 +8,19 @@ filebeat.autodiscover:
               docker.container.labels.co.elastic.logs/enabled: "true"
           config:
             - type: filestream
-              id: "docker-${data.docker.container.id}"
+              id: docker-${data.docker.container.id}
               paths:
                 - /var/lib/docker/containers/${data.docker.container.id}/*.log
-              processors:
+              parsers:
                 - container:
+                    stream: all
                     format: auto
-                - add_docker_metadata: ~
+              fields:
+                container_name: ${data.docker.container.name}
+                container_id: ${data.docker.container.id}
+              fields_under_root: true
 
 output.logstash:
   hosts: ["logstash:5044"]
+
+logging.level: info
