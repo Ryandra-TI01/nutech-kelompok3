@@ -45,3 +45,6 @@ Repositori resmi **UAS DevOpsSec (`KBTI210102`) — STT Terpadu Nurul Fikri**.
 - **CD Staging:** otomatis saat `push` ke `develop` atau `main`.
 - **CD Production Gate:** otomatis berhenti menunggu approval manual saat `push` ke `main` atau `workflow_dispatch`.
 - **Simulasi Auto-Rollback:** GitHub → Actions → CD Pipeline → Run workflow → centang `simulate_prod_failure`.
+
+## test
+docker compose up -d --force-recreate prometheus 
